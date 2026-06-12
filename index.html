@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Basic Automated Rx Formatter (BARF)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: Arial, sans-serif;
+    background: #f0f4f8;
+    color: #1a202c;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 16px;
+  }
+  .card {
+    background: #fff;
+    border: 1px solid #cbd5e0;
+    border-radius: 8px;
+    padding: 28px 32px;
+    width: 100%;
+    max-width: 720px;
+    margin-bottom: 20px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  }
+  h1 { font-size: 20px; font-weight: 700; margin-bottom: 4px; color: #1a365d; }
+  .sub { font-size: 13px; color: #718096; margin-bottom: 20px; }
+  label { font-size: 12px; font-weight: 700; color: #4a5568; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 6px; }
+  textarea {
+    width: 100%; border: 1px solid #cbd5e0; border-radius: 6px;
+    padding: 10px 12px; font-size: 13px; font-family: 'Courier New', monospace;
+    line-height: 1.6; resize: vertical; outline: none; color: #2d3748;
+    background: #f7fafc;
+  }
+  textarea:focus { border-color: #3182ce; background: #fff; }
+  #inputArea { height: 200px; }
+  #outputArea { height: 220px; background: #f7fafc; color: #1a202c; }
+  .btn-row { display: flex; gap: 10px; margin-top: 14px; }
+  button {
+    padding: 10px 22px; border: none; border-radius: 6px;
+    font-size: 14px; font-weight: 700; cursor: pointer; transition: background 0.15s;
+  }
+  #extractBtn { background: #2b6cb0; color: #fff; flex: 1; }
+  #extractBtn:hover { background: #2c5282; }
+  #extractBtn:disabled { background: #a0aec0; cursor: not-allowed; }
+  #clearBtn { background: #e2e8f0; color: #4a5568; }
+  #clearBtn:hover { background: #cbd5e0; }
+  #copyBtn {
+    background: #276749; color: #fff; width: 100%; margin-top: 10px;
+  }
+  #copyBtn:hover { background: #22543d; }
+  #copyBtn.copied { background: #38a169; }
+  .hint {
+    font-size: 12px; color: #718096; margin-top: 10px; line-height: 1.5;
+  }
+  .hint strong { color: #4a5568; }
+  .output-section { display: none; }
+  .fields-list {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+  }
+  .field-tag {
+    font-size: 11px; background: #ebf8ff; border: 1px solid #bee3f8;
+    border-radius: 4px; padding: 2px 8px; color: #2b6cb0;
+  }
+  .privacy-notice {
+  margin-top:20px;
+  padding:10px;
+  border:1px solid #cbd5e0;
+  background:#f7fafc;
+  font-size:12px;
+  color:#4a5568;
+}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>⚕ Basic Automated Rx Formatter</h1>
+  <div class="sub">BARF &mdash; Paste order details below &mdash; works with any row order</div>
+
+  <label for="inputArea">Order Details</label>
+  <textarea id="inputArea" placeholder="Copy your cells from Cerner and paste here (Ctrl+V).
+The tool will find and extract the relevant fields automatically.
+
+Works with tab-separated data copied directly from Cerner."></textarea>
+
+  <div class="hint">
+    <strong>How to use:</strong> In Cerner, select all your data cells → Ctrl+C → click here → Ctrl+V → click Extract.
+  </div>
+
+  <div class="btn-row">
+    <button id="extractBtn" onclick="extract()">Extract →</button>
+    <button id="clearBtn" onclick="clearAll()">Clear</button>
+  </div>
+</div>
+
+<div class="card output-section" id="outputSection">
+  <label>Extracted Data</label>
+  <textarea id="outputArea" readonly></textarea>
+  <button id="copyBtn" onclick="copyOutput()">Copy to Clipboard</button>
+  <div class="hint" id="foundCount"></div>
+</div>
+
+<div class="card">
+  <label>Fields Being Extracted</label>
+  <div class="fields-list">
+    <span class="field-tag">Written Date</span>
+    <span class="field-tag">Drug Name</span>
+    <span class="field-tag">DAW</span>
+    <span class="field-tag">Sig</span>
+    <span class="field-tag">Rx Quantity</span>
+    <span class="field-tag">Refills</span>
+    <span class="field-tag">Prescriber Name</span>
+    <span class="field-tag">Prescriber Business Name</span>
+    <span class="field-tag">Prescriber Phone</span>
+    <span class="field-tag">Prescriber Fax</span>
+  </div>
+</div>
+
+<div class="privacy-notice">
+  Privacy Notice: All prescription information is processed locally in your browser.
+  No data is transmitted, stored, logged, or retained by this application.
+</div>
+
+<script>
+// Field definitions: each entry has a display label and an array of
+// label patterns to look for in the data (case-insensitive).
+const FIELDS = [
+  { out: "Written Date",           keys: ["written date", "write date"] },
+  { out: "Drug Name",              keys: ["drug name"] },
+  { out: "DAW",                    keys: ["daw"] },
+  { out: "Sig",                    keys: ["^sig$", "sig code", "^sig "] },
+  { out: "Rx Quantity", keys: ["rx quantity", "rxquantity", "quantity dispensed", "rx qty"] },
+  { out: "Drug Quantity Code", keys: ["drug quantity code", "quantity code", "dispense unit", "drug qty code"] },
+  { out: "Refills", keys: ["refill", "number of refills", "refills authorized"] },
+  { out: "Prescriber Business Name", keys: ["prescriber business", "business name", "practice name", "clinic name"] },
+  { out: "Prescriber Phone",       keys: ["prescriber phone", "prescriber telephone", "doctor phone", "physician phone"] },
+  { out: "Prescriber Fax",        keys: ["prescriber fax", "doctor fax", "physician fax"] },
+];
+
+// Prescriber name parts handled separately so we can concatenate
+const PNAME_KEYS = {
+  first:  ["prescriber first", "prescriber firstname", "doctor first", "physician first", "prescriber first name"],
+  middle: ["prescriber middle", "prescriber middlename", "prescriber middle name"],
+  last:   ["prescriber last", "prescriber lastname", "doctor last", "physician last", "prescriber last name"],
+  suffix: ["prescriber suffix", "provider suffix", "name suffix", "credential suffix", "prescriber degree", "provider degree", "credentials"],
+  full:   ["prescriber name", "doctor name", "physician name", "prescriber full name"],
+};
+
+function normalize(s) {
+  return (s || "").toString().trim().toLowerCase();
+}
+
+function matchesKey(cell, keyPatterns) {
+  const n = normalize(cell);
+  for (const pat of keyPatterns) {
+    if (pat.startsWith("^") || pat.endsWith("$")) {
+      // treat as regex
+      if (new RegExp(pat, "i").test(n)) return true;
+    } else {
+      if (n.includes(pat)) return true;
+    }
+  }
+  return false;
+}
+
+function extract() {
+  const raw = document.getElementById("inputArea").value;
+  if (!raw.trim()) return;
+
+  const rows = raw.split(/\r?\n/);
+
+  // Build a map: normalizedLabel -> value
+  // We scan every cell and check if the NEXT cell in the same row is the value
+  const labelMap = {};
+  for (const row of rows) {
+    const cells = row.split("\t");
+    for (let i = 0; i < cells.length - 1; i++) {
+      const key = normalize(cells[i]);
+      const val = cells[i + 1].trim();
+      if (key && val) {
+        if (!labelMap[key]) labelMap[key] = val;
+      }
+    }
+    // Also handle last cell being a label with value earlier (unlikely but safe)
+  }
+
+  // Helper: find value by trying key patterns against labelMap keys
+  function findVal(keyPatterns) {
+    for (const mapKey of Object.keys(labelMap)) {
+      if (matchesKey(mapKey, keyPatterns)) return labelMap[mapKey];
+    }
+    return "";
+  }
+
+  // Extract standard fields
+  const extracted = {};
+  for (const field of FIELDS) {
+    extracted[field.out] = findVal(field.keys);
+  }
+
+  // Prescriber Name: try full name first, then concatenate parts
+  let prescriberName = findVal(PNAME_KEYS.full);
+  if (!prescriberName) {
+    const first  = findVal(PNAME_KEYS.first);
+    const middle = findVal(PNAME_KEYS.middle);
+    const last   = findVal(PNAME_KEYS.last);
+    const suffix = findVal(PNAME_KEYS.suffix);
+
+    prescriberName = [first, middle, last, suffix]
+      .filter(Boolean)
+      .join(" ");
+    }
+  extracted["Prescriber Name"] = prescriberName;
+
+  // Format phone/fax numbers as (555) 555-5555
+  function formatPhone(val) {
+    if (!val) return val;
+    const digits = val.replace(/\D/g, "");
+    const d = digits.length === 11 && digits[0] === "1" ? digits.slice(1) : digits;
+    if (d.length === 10) return `(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`;
+    return val; // return original if it doesn't look like a 10-digit number
+  }
+  extracted["Prescriber Phone"] = formatPhone(extracted["Prescriber Phone"]);
+  extracted["Prescriber Fax"]   = formatPhone(extracted["Prescriber Fax"]);
+
+  if (extracted["Rx Quantity"] && extracted["Drug Quantity Code"]) {
+  extracted["Rx Quantity"] =
+    `${extracted["Rx Quantity"]} ${extracted["Drug Quantity Code"]}`;
+}
+
+  // Build output text in desired order
+  const ORDER = [
+    "Written Date", "Drug Name", "DAW", "Sig", "Rx Quantity",
+    "Refills", "Prescriber Name", "Prescriber Business Name",
+    "Prescriber Phone", "Prescriber Fax"
+  ];
+
+  const lines = ORDER.map(k => `${k}: ${extracted[k] || ""}`);
+  const output = lines.join("\n");
+  const found  = ORDER.filter(k => extracted[k]).length;
+
+  document.getElementById("outputArea").value = output;
+  document.getElementById("outputSection").style.display = "block";
+  document.getElementById("foundCount").textContent =
+    found + " of " + ORDER.length + " fields found. If a field shows blank, check that label text in your source data matches what's expected.";
+  document.getElementById("copyBtn").textContent = "Copy to Clipboard";
+  document.getElementById("copyBtn").classList.remove("copied");
+  document.getElementById("outputArea").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function copyOutput() {
+  const ta = document.getElementById("outputArea");
+  ta.select();
+  document.execCommand("copy");
+  const btn = document.getElementById("copyBtn");
+  btn.textContent = "✓ Copied!";
+  btn.classList.add("copied");
+  setTimeout(() => {
+    btn.textContent = "Copy to Clipboard";
+    btn.classList.remove("copied");
+  }, 2500);
+}
+
+function clearAll() {
+  document.getElementById("inputArea").value = "";
+  document.getElementById("outputSection").style.display = "none";
+  document.getElementById("inputArea").focus();
+}
+
+// Allow Ctrl+Enter to trigger extraction
+document.addEventListener("keydown", function(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") extract();
+});
+</script>
+</body>
+</html>
